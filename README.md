@@ -87,4 +87,4 @@ bash video/render.sh
 
 ---
 
-Made with Claude Opus 5.6.
+Made with Claude Opus 5.6. [MIT license](LICENSE).
