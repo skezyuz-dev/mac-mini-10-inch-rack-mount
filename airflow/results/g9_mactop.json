@@ -1,0 +1,1 @@
+{"case":"g9_mactop","dx":5,"cells":174620,"steps":72347,"dt":2.764e-4,"secs":20,"wall_s":568,"mlups":22,"flow_Ls":3.000,"dT_exhaust":16.43,"Tin":2.250,"Tin_q3":2.222,"Tin_q4":2.278,"share":0.0864,"share_q3":0.0866,"share_q4":0.0861,"Tdell_in":0.029,"p_in_Pa":-3.392,"p_ex_Pa":-0.780,"pdell_in_Pa":-1.629,"cmax":0.997,"tmax":484.35,"heat_out_W":99.1,"heat_in_W":100.0}

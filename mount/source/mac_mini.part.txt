@@ -1,0 +1,37 @@
+partdown 3
+part "Mac mini M5 Pro" {
+  // rough: a stand-in to check the fit. Apple states 127 x 127 x 50 mm. The foot, vents, button and ports are scaled from pictures of the 2024 model
+  mass 730 g
+  color "#d5d7d9"
+  bought
+  designation "Apple Mac mini, M5 Pro"
+  param width = 127 mm in 126..129 mm "Width and depth"
+  param height = 50 mm in 49..51 mm "Height with the foot"
+  param foot_d = 97 mm in 80..110 mm "Flat foot diameter"
+  param vent_d = 113 mm in 100..120 mm "Vent ring diameter"
+  param foot_h = 5 mm in 2..7 mm "Foot height"
+  param corner_r = 24 mm in 15..32 mm "Corner radius"
+
+  sketch foot_plan on xy { outline = circle(d: foot_d) }
+  foot = extrude(foot_plan, foot_h + 1 mm)
+  // The vents are in a ring that steps up from the foot
+  sketch vent_plan on xy(foot_h / 2) { outline = circle(d: vent_d) }
+  vents = extrude(vent_plan, foot_h / 2 + 1 mm)
+  sketch body_plan on xy(foot_h) { outline = rect(width, width, corner: corner_r) }
+  body = extrude(body_plan, height - foot_h)
+  soft_edges = fillet(edges(body.top + body.bottom, body.sides, convex), 2 mm)
+
+  // The power button, underneath at the back left
+  sketch button_plan on xy(foot_h - 0.4 mm) { outline = circle(d: 11.5 mm, center: [16.5 mm - width / 2, width / 2 - 16.5 mm]) }
+  button = extrude(button_plan, 1.4 mm)
+
+  // Front ports, only to show that the window leaves them clear
+  sketch port_plan on xz(width / 2) {
+    usb = slot(from: [-37 mm, 19.5 mm], to: [-37 mm, 25.5 mm], width: 3 mm)
+    usb_2 = slot(from: [-21 mm, 19.5 mm], to: [-21 mm, 25.5 mm], width: 3 mm)
+    audio = circle(d: 3.5 mm, center: [35 mm, 22.5 mm])
+  }
+  ports = cut(port_plan, depth: 3 mm)
+  frame base = place(origin: [0, 0, foot_h], z: [0, 0, -1], x: [1, 0, 0])
+  frame front_edge = place(origin: [0, -width / 2, foot_h + 10 mm], z: [-1, 0, 0], x: [0, 0, 1])
+}

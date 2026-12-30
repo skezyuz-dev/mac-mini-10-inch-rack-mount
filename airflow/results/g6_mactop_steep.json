@@ -1,0 +1,1 @@
+{"case":"g6_mactop_steep","dx":5,"cells":121697,"steps":72347,"dt":2.764e-4,"secs":20,"wall_s":368,"mlups":24,"flow_Ls":3.000,"dT_exhaust":16.43,"Tin":7.453,"Tin_q3":7.243,"Tin_q4":7.663,"share":0.2042,"share_q3":0.2010,"share_q4":0.2075,"Tdell_in":0.027,"p_in_Pa":-2.096,"p_ex_Pa":-1.258,"pdell_in_Pa":-2.272,"cmax":1.000,"tmax":490.64,"heat_out_W":98.4,"heat_in_W":100.0}

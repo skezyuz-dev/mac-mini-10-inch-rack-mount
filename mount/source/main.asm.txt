@@ -1,0 +1,7 @@
+partdown 3
+assembly "Ventilated Mac mini rack mount" {
+  use mount = part("mount.part")
+  use mac = part("mac_mini.part")
+  // The Mac's front edge tilts in under the two tabs, then its back lowers onto the rear ledges
+  joint tilt_in = revolute(mount.tilt, mac.front_edge, limit: 0..8 deg)
+}

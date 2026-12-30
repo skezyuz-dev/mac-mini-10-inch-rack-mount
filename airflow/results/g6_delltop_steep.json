@@ -1,0 +1,1 @@
+{"case":"g6_delltop_steep","dx":5,"cells":121715,"steps":72347,"dt":2.764e-4,"secs":20,"wall_s":161,"mlups":55,"flow_Ls":3.000,"dT_exhaust":16.43,"Tin":11.701,"Tin_q3":11.861,"Tin_q4":11.540,"share":0.3911,"share_q3":0.4026,"share_q4":0.3795,"Tdell_in":0.172,"p_in_Pa":-2.771,"p_ex_Pa":-1.131,"pdell_in_Pa":-1.619,"cmax":1.000,"tmax":513.53,"heat_out_W":94.5,"heat_in_W":100.0}

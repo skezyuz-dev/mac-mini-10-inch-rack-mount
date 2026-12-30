@@ -1,0 +1,175 @@
+partdown 3
+part "Mac mini mount" {
+  material "PETG"
+  color "#5f6b76"
+  // why: solid, since its strength across the layers decides how well it ages. PETG is estimated to last longer than ASA under a steady load at 45 degrees C, and ASA longer near 55
+  made by print(walls: 6, infill: 100)
+  or made by print(walls: 6, infill: 100), material "ASA"
+
+  param panel_t = 7 mm in 6..8 mm "Front panel thickness"
+  param base_z = 35 mm in 33..38 mm "Height of the Mac's underside"
+  param slot_h = 9 mm in 6..9 mm "Air slot height"
+  param mac_w = 127 mm in 126..129 mm "Mac width and depth"
+  // rough: the corner radius is estimated. Too small only leaves the Mac a little loose
+  param corner_r = 22 mm in 15..32 mm "Mac corner radius"
+  // rough: the vent ring is 113 mm across, scaled from a picture of the 2024 model
+  param clear_d = 124 mm in 118..126 mm "Open circle under the vents"
+  param gap = 0.5 mm in 0.2..1.2 mm "Gap around the Mac"
+  param screw_w = 6.6 mm in 5.4..7 mm "Rack screw slot width"
+  param arm_t = 8 mm in 6..9 mm "Side wall thickness"
+
+  let panel_w = 250 mm
+  // why: two rack units are 88.9 mm, less 0.8 mm so stacked units do not rub
+  let panel_h = 88.1 mm
+  let hole_x = 236.5 mm / 2
+  // why: the Mac is set back so that air can pass in front of its warm case
+  let setback = 8 mm
+  let front = panel_t + setback
+  // why: as deep as the ribs above them, since a step there would start a crack
+  let bar_deep = front - 0.5 mm
+  let middle = front + mac_w / 2
+  let back = front + mac_w
+  // why: the walls stay near the rack's rails, about 34 mm from the case, so that its sides can shed heat
+  let arm_x = 101.5 mm
+  let ledge_t = 7 mm
+  // why: a flat frame inside each wall stops a cable pull from spreading the walls. It lies below the Mac's sides, not beside them
+  let frame_x = 74 mm
+  let chord_w = 12 mm
+  // why: the top rib and the tabs stay 0.5 mm below the top of the panel, clear of the unit above
+  let top_t = panel_h - 0.5 mm - base_z - 46.5 mm
+  // why: thin bars between the slots would snap once the plastic turns brittle. So there are two tall slots, and the bar and the strip below them also run deep, which air passes easily
+  let bar = 5 mm
+  let slot_x = 99 mm - slot_h / 2
+  let slot_z = bar + slot_h / 2
+
+  // The Mac is held only by its four rounded corners
+  let bend_y = back - corner_r
+  let bend_x = mac_w / 2 - corner_r
+  // why: the rear stops meet the corners 55 degrees round, the most that prints without supports, so that a cable pull spreads the walls less
+  let hook = 55 deg
+  let hook_x = bend_x + (corner_r + gap) * cos(hook)
+  let hook_y = bend_y + (corner_r + gap) * sin(hook)
+  // why: the walls turn in at 45 degrees, 1.5 mm clear of the corner, so that they print without supports
+  let bend_r = corner_r + 1.5 mm + arm_t / 2
+  let stop_x = bend_x + bend_r * cos(45 deg)
+  let stop_y = bend_y + bend_r * sin(45 deg)
+  let stop_h = 13 mm
+  let turn_r = 45 mm
+  let turn_y = stop_x + stop_y - arm_x - turn_r * (sqrt(2) - 1)
+  let tip_x = stop_x - 5 mm
+  let tip_y = stop_y + 5 mm
+  let face = bend_x - (front + corner_r) + (corner_r + gap) * sqrt(2)
+  let drop = (panel_h - 3 mm - base_z - stop_h) / (stop_y - panel_t - 12 mm)
+  // why: this corner of the rear ledge passes between the vents and the power button, clear of both
+  let nose_x = 53 mm
+  let nose_y = middle + 37.5 mm
+
+  // The flat face, with a window for the ports, two long air slots and the rack screw slots
+  sketch panel_plan on xz {
+    plate = rect(panel_w, panel_h, center: [0, panel_h / 2], corner: 4 mm)
+    window = rect(100 mm, 28 mm, center: [0, base_z + 20 mm], corner: 7 mm)
+    air = slot(from: [-slot_x, slot_z], to: [slot_x, slot_z], width: slot_h)
+    screw = slot(from: [-1 mm, 0], to: [1 mm, 0], width: screw_w)
+    outline = plate - window - repeat(air, at: [[0, 0], [0, slot_h + bar]]) - repeat(screw, at: [[-hole_x, 5.95 mm], [hole_x, 5.95 mm], [-hole_x, 82.15 mm], [hole_x, 82.15 mm]])
+  }
+  panel = extrude(panel_plan, panel_t, down: true)
+
+  // Three posts set back behind the slots, so the lines look unbroken from the front
+  // why: they line up with the window's sides and middle, which leaves four equal spans
+  sketch post_plan on xz(-1.6 mm) {
+    posts = repeat(rect(4 mm, 2 * slot_h + bar + 2 mm, center: [0, bar + slot_h + bar / 2]), at: [[-50 mm, 0], [0, 0], [50 mm, 0]])
+  }
+  posts = extrude(post_plan, bar_deep - 1.6 mm, down: true)
+  // The bar and the strip below the slots run deeper behind the face
+  sketch bars_plan on xz(-(panel_t - 1 mm)) {
+    low = rect(2 * arm_x, bar - 0.8 mm, center: [0, bar / 2 + 0.4 mm])
+    mid = rect(2 * arm_x, bar, center: [0, 1.5 * bar + slot_h])
+    outline = low + mid
+  }
+  bars = extrude(bars_plan, bar_deep - panel_t + 1 mm, down: true)
+
+  // Two ribs across the back of the face carry the load out to the walls
+  // why: one is below the Mac and one above it, so the 8 mm in front of its warm case stays open
+  sketch rib_plan on xz(-(panel_t - 1 mm)) {
+    low = rect(2 * arm_x, ledge_t, center: [0, base_z - ledge_t / 2])
+    high = rect(2 * arm_x, top_t, center: [0, base_z + 46.5 mm + top_t / 2])
+    outline = low + high
+  }
+  ribs = extrude(rib_plan, setback + 0.5 mm, down: true)
+  sketch side_rib_plan on xz(-(panel_t - 1 mm)) { upright = rect(5 mm, panel_h - 3 mm, center: [arm_x, panel_h / 2]) }
+  side_ribs = extrude(side_rib_plan, 13 mm, down: true)
+  // Two short uprights tie the ribs together. They stand in front of the Mac's rounded corners
+  sketch tie_plan on xz(-(panel_t - 1 mm)) { outline = rect(7 mm, 54 mm, center: [63.5 mm, base_z + 22 mm]) }
+  tie = extrude(tie_plan, setback + 0.5 mm, down: true)
+  // A sloped foot outside each upright, and another inside each wall, spread the load beside the screws
+  sketch foot_plan on xy(1.5 mm) { outline = polygon([[arm_x, panel_t - 1 mm], [109.5 mm, panel_t - 1 mm], [109.5 mm, panel_t + 0.3 mm], [108 mm, panel_t + 1.4 mm], [106.8 mm, panel_t + 3.5 mm], [106 mm, panel_t + 8 mm], [arm_x + arm_t / 2, panel_t + 20 mm], [arm_x, panel_t + 20 mm]]) }
+  foot = extrude(foot_plan, panel_h - 3 mm)
+  sketch inner_foot_plan on xy(base_z - ledge_t) { outline = polygon([[arm_x, panel_t - 1 mm], [arm_x, panel_t + 12 mm], [arm_x - 2 mm, panel_t + 12 mm], [arm_x - 11 mm, panel_t + 2 mm], [arm_x - 11 mm, panel_t - 1 mm]]) }
+  inner_foot = extrude(inner_foot_plan, panel_h - 3 mm - base_z + ledge_t)
+
+  // Front ledges hold the front corners of the underside
+  // why: the round cutout keeps everything clear of the ring of vents. Put nothing under it
+  sketch ledge_plan on xy(base_z - ledge_t) {
+    pad = polygon([[30 mm, panel_t - 1 mm], [63 mm, panel_t - 1 mm], [63 mm, middle - 42 mm], [60 mm, middle - 39 mm], [44 mm, middle - 39 mm], [44 mm, front + 13 mm], [38 mm, front + 4 mm], [30 mm, front - 0.5 mm]])
+    vents = circle(d: clear_d, center: [0, middle])
+    outline = pad - vents
+  }
+  ledge = extrude(ledge_plan, ledge_t)
+  // A block on each front ledge meets the corner at 45 degrees, to center the Mac and keep it off the panel
+  sketch block_plan on xy(base_z - 1 mm) {
+    outline = polygon([[51 mm, panel_t - 1 mm], [63 mm, panel_t - 1 mm], [63 mm, 63 mm - face], [51 mm, 51 mm - face]])
+  }
+  block = extrude(block_plan, stop_h + 1 mm)
+
+  // Two short tabs above the front edge catch the Mac if a rear arm ever breaks
+  sketch tab_plan on xy(base_z + 46.5 mm) { outline = polygon([[17 mm, front - 2 mm], [63 mm, front - 2 mm], [55 mm, front + 2 mm], [47 mm, front + 8 mm], [33 mm, front + 8 mm], [25 mm, front + 2 mm]]) }
+  tab = extrude(tab_plan, top_t)
+  // A small slope under each tab, where it would tear off the face. It stays clear of the Mac's top edge as the Mac tilts in
+  sketch brace_plan on yz(20 mm) { outline = polygon([[panel_t - 1 mm, base_z + 40.5 mm], [panel_t, base_z + 40.5 mm], [panel_t + 2 mm, base_z + 44 mm], [panel_t + 4 mm, base_z + 46.5 mm], [panel_t + 4 mm, base_z + 47.5 mm], [panel_t - 1 mm, base_z + 47.5 mm]]) }
+  brace = extrude(brace_plan, 40 mm)
+
+  // Side walls run back near the rails, then turn in at 45 degrees to stop behind each rear corner
+  // why: 45 degrees prints without supports, and holds the Mac both ways while touching it along one line
+  sketch arm_plan on xy(base_z - ledge_t) {
+    arm = stroke([arm_x, panel_t - 1 mm], line([arm_x, turn_y]), arc([arm_x - turn_r * (1 - cos(45 deg)), turn_y + turn_r * sin(45 deg)], center: [arm_x - turn_r, turn_y], way: ccw), line([tip_x, tip_y]), width: arm_t)
+    tip = circle(d: arm_t, center: [tip_x, tip_y])
+    stop = polygon([[hook_x - 3 mm, hook_y + 3 mm / tan(hook)], [hook_x + 7 mm, hook_y - 7 mm / tan(hook)], [stop_x, stop_y], [tip_x, tip_y]])
+    outline = arm + tip + stop
+  }
+  arm = extrude(arm_plan, panel_h - 3 mm - base_z + ledge_t)
+  // Rear ledges hold the rear corners of the underside, on a flat open frame that runs back from the panel
+  // why: their front edge leans 50 degrees, so that it prints without supports
+  sketch rear_ledge_plan on xy(base_z - ledge_t) {
+    pad = polygon([[frame_x - 16 mm, panel_t - 1 mm], [arm_x, panel_t - 1 mm], [arm_x, turn_y], [arm_x - turn_r * (1 - cos(45 deg)), turn_y + turn_r * sin(45 deg)], [tip_x, tip_y], [tip_x, nose_y + 7 mm], [nose_x, nose_y], [frame_x - 9 mm, nose_y - (frame_x - 9 mm - nose_x) * tan(40 deg)], [frame_x - 3.5 mm, nose_y - 18 mm], [frame_x - 1 mm, nose_y - 26 mm], [frame_x, nose_y - 38 mm], [frame_x, middle - 2 mm], [frame_x - 0.6 mm, front + 50 mm], [frame_x - 2.4 mm, front + 33 mm], [frame_x - 4.4 mm, front + 23.5 mm], [frame_x - 6.4 mm, front + 19 mm], [frame_x - 8.6 mm, front + 17 mm], [frame_x - 10.6 mm, front + 16.2 mm], [frame_x - 16 mm, front + 16 mm]])
+    vents = circle(d: clear_d, center: [0, middle])
+    air_1 = slot(from: [frame_x + chord_w + 5.5 mm, 28 mm], to: [frame_x + chord_w + 5.5 mm, 43 mm], width: 11 mm)
+    air_2 = slot(from: [frame_x + chord_w + 5.5 mm, 65 mm], to: [frame_x + chord_w + 5.5 mm, 79 mm], width: 11 mm)
+    outline = pad - vents - air_1 - air_2
+  }
+  rear_ledge = extrude(rear_ledge_plan, ledge_t)
+
+  // The inner bar of each frame is taller, which stops the rear ledges from sagging as the plastic ages
+  // why: beside the Mac's straight sides it is 6 to 10 mm away, and no higher than the lowest 6 mm of the case
+  sketch bar_plan on xy(base_z - 1 mm) {
+    outline = polygon([[frame_x - 11 mm, panel_t - 1 mm], [frame_x + chord_w, panel_t - 1 mm], [frame_x + chord_w, nose_y - 8 mm], [frame_x, nose_y - 8 mm], [frame_x, middle - 2 mm], [frame_x - 0.6 mm, front + 50 mm], [frame_x - 2.4 mm, front + 33 mm], [frame_x - 4.4 mm, front + 23.5 mm], [frame_x - 7 mm, front + 15 mm], [frame_x - 8.6 mm, front + 12.4 mm], [frame_x - 10.4 mm, front + 11 mm], [frame_x - 11 mm, front + 10.8 mm]])
+  }
+  inner_bar = extrude(bar_plan, 7 mm)
+
+  other_side = mirror(inner_bar + tie + ledge + block + tab + brace + arm + rear_ledge + side_ribs + foot + inner_foot, across: yz)
+
+  // The walls are tall at the panel, where they carry the most, and low at the back
+  sketch taper_plan on yz {
+    wedge = polygon([[panel_t + 12 mm, panel_h - 3 mm], [back + 10 mm, base_z + stop_h - drop * (back + 10 mm - stop_y)], [back + 10 mm, panel_h + 5 mm], [panel_t + 12 mm, panel_h + 5 mm]])
+  }
+  taper = cut(taper_plan, depth: 240 mm, both: true)
+
+  // A bevel frames the window and gives cable plugs room
+  window_bevel = chamfer(edges(panel.start, panel.side(window), convex), 2 mm)
+  // A small bevel on the outline stops the first layer from flaring
+  rim_bevel = chamfer(edges(panel.start, panel.side(plate), convex), 0.8 mm)
+
+  frame seat = place(origin: [0, middle, base_z], z: [0, 0, 1], x: [1, 0, 0])
+  frame tilt = place(origin: [0, front, base_z + 10 mm], z: [1, 0, 0], x: [0, 0, 1])
+  frame print_bed = place(panel.start, at: [0, 0])
+  check min_wall >= 2 mm
+}

@@ -1,0 +1,1 @@
+{"case":"g9_delltop_idle","dx":5,"cells":175058,"steps":72347,"dt":2.764e-4,"secs":20,"wall_s":559,"mlups":23,"flow_Ls":3.000,"dT_exhaust":16.43,"Tin":3.179,"Tin_q3":3.231,"Tin_q4":3.128,"share":0.1407,"share_q3":0.1431,"share_q4":0.1383,"Tdell_in":0.327,"p_in_Pa":-3.083,"p_ex_Pa":-0.814,"pdell_in_Pa":-0.202,"cmax":0.997,"tmax":482.17,"heat_out_W":74.0,"heat_in_W":77.0}

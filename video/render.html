@@ -1,0 +1,122 @@
+<!doctype html><meta charset="utf-8"><title>render</title>
+<script src="layouts.js"></script>
+<script>
+// Draws every frame from the solvers' saved results, then encodes H.264 into an MP4.
+// ?still=3,8.5 saves PNG stills at those seconds instead.
+const W=1280,H=720,FPS=30,SS=2;
+const log=m=>fetch('/log',{method:'POST',body:String(m)});
+const post=(n,b)=>fetch('/'+n,{method:'POST',body:b});
+const bin=async n=>(await fetch('/'+n)).arrayBuffer();
+const lerp=(a,b,t)=>a+(b-a)*t, clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v)), ease=t=>{t=clamp(t);return t*t*(3-2*t)};
+let seed=7; const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+
+// ---- small matrix kit, column major
+const sub=(a,b)=>a.map((v,i)=>v-b[i]),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],norm=a=>{const l=Math.hypot(...a);return a.map(v=>v/l)};
+function mul(a,b){const r=new Float32Array(16);for(let c=0;c<4;c++)for(let k=0;k<4;k++)for(let i=0;i<4;i++)r[c*4+k]+=a[i*4+k]*b[c*4+i];return r}
+function camera(eye,at,fov,asp){const f=norm(sub(at,eye)),s=norm(cross(f,[0,0,1])),u=cross(s,f),t=1/Math.tan(fov*Math.PI/360),n=20,z=4000;
+ const V=[s[0],u[0],-f[0],0,s[1],u[1],-f[1],0,s[2],u[2],-f[2],0,-dot(s,eye),-dot(u,eye),dot(f,eye),1];
+ return mul([t/asp,0,0,0,0,t,0,0,0,0,(z+n)/(n-z),-1,0,0,2*z*n/(n-z),0],V)}
+const project=(M,p,vp)=>{const q=[0,1,3].map(k=>M[k]*p[0]+M[4+k]*p[1]+M[8+k]*p[2]+M[12+k]);return[vp[0]+(q[0]/q[2]*.5+.5)*vp[2],vp[1]+(.5-q[1]/q[2]*.5)*vp[3]]};
+
+// ---- GL
+const glc=document.createElement('canvas');glc.width=W*SS;glc.height=H*SS;
+const gl=glc.getContext('webgl2',{antialias:true,alpha:false,preserveDrawingBuffer:true});
+const out=document.createElement('canvas');out.width=W;out.height=H;const cx=out.getContext('2d');cx.imageSmoothingQuality='high';
+function prog(v,f){const p=gl.createProgram();for(const[t,s]of[[gl.VERTEX_SHADER,v],[gl.FRAGMENT_SHADER,f]]){const o=gl.createShader(t);gl.shaderSource(o,'#version 300 es\nprecision highp float;'+s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(o));gl.attachShader(p,o)}
+ gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));const u={};for(let i=0;i<gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);i++){const a=gl.getActiveUniform(p,i);u[a.name]=gl.getUniformLocation(p,a.name)}return{p,u}}
+const meshP=prog(`layout(location=0)in vec3 a;layout(location=1)in vec3 d;layout(location=2)in float s;uniform mat4 M;uniform vec3 off;uniform float k;out vec3 w;out float st;void main(){w=a+d*k+off;st=s;gl_Position=M*vec4(w,1.);}`,
+`in vec3 w;in float st;uniform vec3 eye,col;uniform float alpha,cut,heat,smax;out vec4 o;
+vec3 ramp(float t){t=clamp(t,0.,1.);vec3 a=vec3(.24,.42,.62),b=vec3(.30,.72,.62),c=vec3(.97,.80,.30),d=vec3(.90,.24,.16);return t<.33?mix(a,b,t/.33):t<.66?mix(b,c,(t-.33)/.33):mix(c,d,(t-.66)/.34);}
+void main(){if(w.x>cut)discard;vec3 n=normalize(cross(dFdx(w),dFdy(w)));vec3 v=normalize(eye-w);if(dot(n,v)<0.)n=-n;vec3 L=normalize(vec3(.45,-.6,.75));
+ float l=.36+.5*max(dot(n,L),0.)+.22*max(dot(n,v),0.);vec3 c=mix(col,ramp(st/smax),heat);
+ if(!gl_FrontFacing&&cut<900.)o=vec4(col*.62,alpha);else o=vec4(c*l,alpha);}`);
+const airP=prog(`layout(location=0)in vec4 p;layout(location=1)in vec4 q;layout(location=2)in vec2 al;uniform mat4 M;uniform vec2 px;uniform float wid;out float T;out float A;out float e;
+void main(){int i=gl_VertexID;bool en=i==1||i==2||i==4;float sd=(i==0||i==1||i==3)?-1.:1.;vec4 a=M*vec4(p.xyz,1.),b=M*vec4(q.xyz,1.);vec2 d=(b.xy/b.w-a.xy/a.w)/px;float l=length(d);d=l>1e-4?d/l:vec2(1.,0.);
+ vec4 c=en?b:a;c.xy+=vec2(-d.y,d.x)*sd*wid*(en?1.:.8)*px*c.w;gl_Position=c;T=en?q.w:p.w;A=en?al.y:al.x;e=sd;}`,
+`in float T;in float A;in float e;uniform float Tmax;out vec4 o;
+void main(){float t=clamp(T/Tmax,0.,1.);vec3 a=vec3(.25,.62,1.),b=vec3(.80,.92,1.),c=vec3(1.,.72,.25),d=vec3(1.,.27,.13);vec3 k=T<-1.?vec3(.74,.52,1.):t<.25?mix(a,b,t/.25):t<.6?mix(b,c,(t-.25)/.35):mix(c,d,(t-.6)/.4);o=vec4(k,A*(1.-.55*e*e));}`);
+function mesh(pos,idx,disp,str){const v=gl.createVertexArray();gl.bindVertexArray(v);const at=(l,d,n)=>{gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,d,gl.STATIC_DRAW);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,n,gl.FLOAT,false,0,0)};
+ // outward facing: flip if the signed volume is negative
+ let vol=0;for(let i=0;i<idx.length;i+=3){const[a,b,c]=[0,1,2].map(j=>[0,1,2].map(m=>pos[idx[i+j]*3+m]));vol+=dot(a,cross(b,c))}if(vol<0)for(let i=0;i<idx.length;i+=3){const t=idx[i];idx[i]=idx[i+1];idx[i+1]=t}
+ at(0,pos,3);if(disp)at(1,disp,3);if(str)at(2,str,1);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);gl.bindVertexArray(null);return{v,n:idx.length}}
+function prism(ring,z0,z1){const n=ring.length,p=[],t=[];for(const z of[z0,z1])for(const[x,y]of ring)p.push(x,y,z);p.push(0,0,z0,0,0,z1);const c=ring.reduce((a,b)=>[a[0]+b[0]/n,a[1]+b[1]/n],[0,0]);p.splice(-6,6,c[0],c[1],z0,c[0],c[1],z1);
+ for(let i=0;i<n;i++){const j=(i+1)%n;t.push(i,j,n+j,i,n+j,n+i,2*n,j,i,2*n+1,n+i,n+j)}return mesh(new Float32Array(p),new Uint32Array(t))}
+const box=(x0,x1,y0,y1,z0,z1)=>prism([[x0,y0],[x1,y0],[x1,y1],[x0,y1]],z0,z1);
+const rounded=(hw,r,cy)=>{const a=[];for(let q=0;q<4;q++)for(let k=0;k<=8;k++){const t=(q+k/8)*Math.PI/2,s=[1,-1,-1,1][q]*(hw-r),u=[1,1,-1,-1][q]*(hw-r);a.push([s+r*Math.cos(t),cy+u+r*Math.sin(t)])}return a};
+const circle=(r,cy)=>Array.from({length:48},(_,k)=>[r*Math.cos(k*Math.PI/24),cy+r*Math.sin(k*Math.PI/24)]);
+function draw(m,o,M,eye){const u=meshP.u;gl.useProgram(meshP.p);gl.uniformMatrix4fv(u.M,false,M);gl.uniform3fv(u.eye,eye);gl.uniform3fv(u.off,o.off||[0,0,0]);gl.uniform1f(u.k,o.k||0);gl.uniform3fv(u.col,o.col);gl.uniform1f(u.alpha,o.alpha??1);gl.uniform1f(u.cut,o.cut??999);gl.uniform1f(u.heat,o.heat||0);gl.uniform1f(u.smax,o.smax||1);gl.bindVertexArray(m.v);gl.drawElements(gl.TRIANGLES,m.n,gl.UNSIGNED_INT,0)}
+
+// ---- airflow: tracers follow the saved velocity field (half model, mirrored at x=0)
+const CY=78.5,DT=.004,PER=2.4,HIST=.12,SEG=10;
+async function loadAir(name,meta){const F=new Float32Array(await bin(name+'.f.bin')),ty=new Uint8Array(await bin(name+'.t.bin'));const[nx,ny,nz]=meta.n,{dx,y0,z0,base,zm}=meta,back=name.includes('back');
+ const s=new Float64Array(5);
+ const at=(x,y,z)=>{const m=x<0;let a=Math.abs(x)/dx-.5,b=(y-y0)/dx-.5,c=(z-z0)/dx-.5;if(a>nx-2||b<0||b>ny-2||c<0||c>nz-2)return false;a=Math.max(a,0);const i=a|0,j=b|0,k=c|0,cell=Math.round(a)+nx*(Math.round(b)+ny*Math.round(c));if(ty[cell]!==0)return false;
+  let w=0;s.fill(0);for(let q=0;q<8;q++){const I=i+(q&1),J=j+(q>>1&1),K=k+(q>>2),n=I+nx*(J+ny*K);if(ty[n]!==0&&ty[n]!==2)continue;const g=(q&1?a-i:1-a+i)*(q>>1&1?b-j:1-b+j)*(q>>2?c-k:1-c+k);w+=g;for(let e=0;e<5;e++)s[e]+=g*F[n*5+e]}
+  if(w<1e-6)return false;for(let e=0;e<5;e++)s[e]/=w;if(m)s[0]=-s[0];return true};
+ const trace=(p,dir,T)=>{const o=[];let[x,y,z]=p;for(let n=0;n<T/DT;n++){if(!at(x,y,z))break;o.push(x,y,z,Math.min(s[3],40));const h=DT*1000*dir,mx=x+s[0]*h/2,my=y+s[1]*h/2,mz=z+s[2]*h/2;if(!at(mx,my,mz))break;x+=s[0]*h;y+=s[1]*h;z+=s[2]*h}return o};
+ const paths=[],add=(a,kind,rev)=>{const n=a.length/4;if(n<6)return;const f=new Float32Array(a.length);for(let i=0;i<n;i++)f.set(a.slice(i*4,i*4+4),(rev?n-1-i:i)*4);paths.push({f,n,kind,ph:rnd()*PER})};
+ let miss=0;const pick=(kind,N)=>{let got=0;for(let n=0;n<N*30&&got<N;n++){const th=rnd()*2*Math.PI,r=47+rnd()*13,rear=Math.abs(Math.atan2(Math.cos(th),Math.sin(th)))<Math.PI/3;let p=[r*Math.cos(th),CY+r*Math.sin(th),base-1-rnd()*5];
+   if(kind==='out'){if(back)p=[(rnd()-.5)*96,CY+63.5+3+rnd()*2,base+5+rnd()*10];else if(!rear)continue}else if(kind==='dell')p=[(rnd()-.5)*96,181+rnd()*3,Z5+5+rnd()*32];else if(rear&&!back)continue;
+   if(!at(...p)){miss++;continue}if(kind==='in'&&s[2]<=0)continue;const a=trace(p,kind==='in'?-1:1,PER);if(a.length>=24){add(a,kind,kind==='in');got++}}return got};
+ let z5=[1e9,-1e9];for(let i=0;i<ty.length;i++)if(ty[i]===5){const z=z0+((i/nx/ny|0)+.5)*dx;z5=[Math.min(z5[0],z),Math.max(z5[1],z)]}const Z5=z5[0]-dx/2-4;
+ const g=[pick('in',1500),pick('out',1500),meta.rh?pick('dell',900):0];for(const p of paths)if(p.kind==='dell')for(let i=3;i<p.f.length;i+=4)p.f[i]=-5;
+ for(let n=0;n<2200;n++)add(trace([(rnd()-.5)*250,y0+20+rnd()*400,rnd()*300],1,.5),'room',false);
+ return{...meta,name,paths,back,zd:z5[0]>1e8?null:Math.round((z5[0]-dx/2-4)/44.45)*44.45,got:g}}
+const buf=new Float32Array(10*130000),airV=gl.createVertexArray(),airB=gl.createBuffer();gl.bindVertexArray(airV);gl.bindBuffer(gl.ARRAY_BUFFER,airB);gl.bufferData(gl.ARRAY_BUFFER,buf.byteLength,gl.DYNAMIC_DRAW);
+for(const[l,n,o]of[[0,4,0],[1,4,16],[2,2,32]]){gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,n,gl.FLOAT,false,40,o);gl.vertexAttribDivisor(l,1)}gl.bindVertexArray(null);
+function drawAir(A,t,M,vp,o){let n=0;const st=Math.round(HIST/SEG/DT);
+ for(const p of A.paths){const g=o[p.kind]??0;if(g<=.01)continue;const h=((t+p.ph)%PER)/DT|0;if(h-SEG*st>=p.n)continue;const life=clamp(h/10)*clamp((p.n+SEG*st-h)/20);
+  for(let k=0;k<SEG;k++){const b=h-k*st,a=b-st;if(a<0||b>=p.n)continue;const x=p.f[a*4];let f=g*life;if(o.cut!=null){if(x>o.cut)continue;f*=clamp(1-(Math.abs(x-o.cut)-45)/40,.12,1)}
+   if(n>=130000)break;const w=n++*10;for(let e=0;e<4;e++){buf[w+e]=p.f[a*4+e];buf[w+4+e]=p.f[b*4+e]}buf[w+8]=f*(1-(k+1)/SEG);buf[w+9]=f*(1-k/SEG)}}
+ gl.useProgram(airP.p);gl.uniformMatrix4fv(airP.u.M,false,M);gl.uniform2f(airP.u.px,2/vp[2],2/vp[3]);gl.uniform1f(airP.u.wid,(o.wid||1.5));gl.uniform1f(airP.u.Tmax,TMAX);
+ gl.bindVertexArray(airV);gl.bindBuffer(gl.ARRAY_BUFFER,airB);gl.bufferSubData(gl.ARRAY_BUFFER,0,buf,0,n*10);gl.depthMask(false);gl.drawArraysInstanced(gl.TRIANGLES,0,6,n);gl.depthMask(true);return n}
+
+// ---- scenes call these
+let D,G={},Air={};const TMAX=16;
+function view(vp){gl.enable(gl.SCISSOR_TEST);const y=(H-vp[1]-vp[3])*SS;gl.viewport(vp[0]*SS,y,vp[2]*SS,vp[3]*SS);gl.scissor(vp[0]*SS,y,vp[2]*SS,vp[3]*SS)}
+function rack(A,c,vp,t,flow,cut){view(vp);const M=camera(c.eye,c.at,c.fov,vp[2]/vp[3]),k=cut??999;const d=(m,o)=>draw(m,{cut:k,...o},M,c.eye);
+ const R=G.racks[A.rh||267];for(const m of R.posts)d(m,{col:[.23,.26,.29]});d(R.top,{col:[.23,.26,.29]});if(A.gear)for(const m of G.gear[A.name])d(m,{col:[.33,.39,.40]});if(A.wall)d(G.wall,{col:[.25,.24,.22],cut:999});d(G.floor,{col:[.16,.18,.2],cut:999});
+ d(G.mount,{col:[.43,.53,.61],off:[0,0,A.zm]});d(G.mac,{col:[.80,.81,.83],off:[0,0,A.base]});d(G.foot,{col:[.30,.31,.33],off:[0,0,A.base]});
+ if(A.zd!=null){d(G.dell,{col:[.36,.38,.42],off:[0,0,A.zd]});d(G.dellp,{col:[.37,.43,.48],off:[0,0,A.zd]})}
+ if(flow)drawAir(A,t,M,vp,{...flow,cut});
+ gl.depthMask(false);for(const m of R.sides)d(m,{col:[.75,.88,.95],alpha:.10});gl.depthMask(true);return p=>project(M,p,vp)}
+function flush(){gl.disable(gl.SCISSOR_TEST);cx.drawImage(glc,0,0,W,H)}
+const F=(w,s)=>`${w} ${s}px "Segoe UI",system-ui,sans-serif`;
+function text(s,x,y,o={}){cx.globalAlpha=o.a??1;cx.font=F(o.w||600,o.s||30);cx.textAlign=o.al||'left';cx.textBaseline='alphabetic';cx.lineJoin='round';cx.lineWidth=6;cx.strokeStyle='rgba(12,16,20,.85)';cx.strokeText(s,x,y);cx.fillStyle=o.c||'#f2f5f7';cx.fillText(s,x,y);const w=cx.measureText(s).width;cx.globalAlpha=1;return w}
+function caption(s,a,sub){cx.globalAlpha=a;const g=cx.createLinearGradient(0,H-150,0,H);g.addColorStop(0,'rgba(12,16,20,0)');g.addColorStop(.45,'rgba(12,16,20,.88)');g.addColorStop(1,'rgba(12,16,20,.96)');cx.fillStyle=g;cx.fillRect(0,H-150,W,150);cx.globalAlpha=1;text(s,W/2,H-(sub?58:42),{al:'center',s:32,a});if(sub)text(sub,W/2,H-22,{al:'center',s:20,w:400,c:'#b9c4cc',a})}
+function tag(s,p,q,a=1,c){cx.globalAlpha=a;cx.strokeStyle=c||'rgba(242,245,247,.75)';cx.lineWidth=2;cx.beginPath();cx.moveTo(...p);cx.lineTo(...q);cx.stroke();cx.beginPath();cx.arc(...p,4,0,7);cx.fillStyle=c||'#f2f5f7';cx.fill();cx.globalAlpha=1;text(s,q[0]+(q[0]<p[0]?-8:8),q[1]+8,{s:22,al:q[0]<p[0]?'right':'left',a,c})}
+function legend(x,y,l,r,cols,a=1){cx.globalAlpha=a;const g=cx.createLinearGradient(x,0,x+190,0);cols.forEach((c,i)=>g.addColorStop(c[0],c[1]));cx.fillStyle=g;cx.beginPath();cx.roundRect(x,y,190,12,6);cx.fill();cx.globalAlpha=1;text(l,x,y+36,{s:19,w:500,a});text(r,x+190,y+36,{s:19,w:500,al:'right',a})}
+const HOT=[[0,'#409eff'],[.25,'#ccebff'],[.6,'#ffb840'],[1,'#ff4521']];
+const fade=(t,a,b,f=.5)=>clamp((t-a)/f)*clamp((b-t)/f);
+
+// ---- MP4: one H.264 track, index first so it streams
+function mp4(samples,avcC){const u=(n,v)=>{const b=[];for(let i=n-1;i>=0;i--)b.push(Math.floor(v/2**(8*i))&255);return b},s=x=>[...x].map(c=>c.charCodeAt(0));
+ const B=(t,...p)=>{const n=p.reduce((a,x)=>a+x.length,8),r=new Uint8Array(n);r.set(u(4,n));r.set(s(t),4);let o=8;for(const x of p){r.set(x,o);o+=x.length}return r},Z=n=>new Uint8Array(n);
+ const N=samples.length,ts=FPS*512,dur=N*512,mat=[1,0,0,0,1,0,0,0,16384].flatMap((v,i)=>u(4,i===8?0x40000000:v?65536:0));
+ const make=off=>{const stco=[];let o=off;for(const x of samples){stco.push(...u(4,o));o+=x.d.length}const keys=samples.flatMap((x,i)=>x.key?[i+1]:[]);
+  const avc1=B('avc1',Z(6),u(2,1),Z(16),u(2,W),u(2,H),u(4,0x480000),u(4,0x480000),Z(4),u(2,1),Z(32),u(2,24),u(2,65535),B('avcC',avcC),B('colr',s('nclx'),u(2,1),u(2,1),u(2,1),[0]));
+  const stbl=B('stbl',B('stsd',Z(4),u(4,1),avc1),B('stts',Z(4),u(4,1),u(4,N),u(4,512)),B('stss',Z(4),u(4,keys.length),keys.flatMap(k=>u(4,k))),B('stsc',Z(4),u(4,1),u(4,1),u(4,1),u(4,1)),B('stsz',Z(8),u(4,N),samples.flatMap(x=>u(4,x.d.length))),B('stco',Z(4),u(4,N),stco));
+  return B('moov',B('mvhd',Z(12),u(4,ts),u(4,dur),u(4,65536),u(2,256),Z(10),mat,Z(24),u(4,2)),B('trak',B('tkhd',[0,0,0,3],Z(8),u(4,1),Z(4),u(4,dur),Z(16),mat,u(4,W*65536),u(4,H*65536)),
+   B('mdia',B('mdhd',Z(12),u(4,ts),u(4,dur),u(2,0x55c4),Z(2)),B('hdlr',Z(8),s('vide'),Z(12),s('v\0')),B('minf',B('vmhd',[0,0,0,1],Z(8)),B('dinf',B('dref',Z(4),u(4,1),B('url ',[0,0,0,1]))),stbl))))};
+ const ftyp=B('ftyp',s('isom'),u(4,512),s('isomiso2avc1mp41')),moov=make(ftyp.length+make(0).length+8),n=samples.reduce((a,x)=>a+x.d.length,8);
+ return new Blob([ftyp,moov,new Uint8Array([...u(4,n),...s('mdat')]),...samples.map(x=>x.d)])}
+
+(async()=>{D=await(await fetch('/data.json')).json();
+ {const p=new Float32Array(await bin('mount.bin'));G.mount=mesh(p,Uint32Array.from({length:p.length/3},(_,i)=>i))}
+ G.mac=prism(rounded(63.5,24,CY),0,45);G.foot=prism(circle(48.5,CY),-5,.5);G.dell=box(-91,91,6,178,4,40);G.dellp=box(-125,125,0,6,0,43.65);
+ G.racks={};for(const h of[267,400])G.racks[h]={posts:[[-130,-111,7,22],[111,130,7,22],[-130,-111,185,200],[111,130,185,200]].map(b=>box(...b,0,h)),top:box(-135,135,0,200,h,h+5),sides:[box(-135,-130,0,200,0,h),box(130,135,0,200,0,h)]};G.wall=box(-400,400,300,308,0,620);G.gear={};for(const[c,a]of Object.entries(D.air))if(a.gear)G.gear[c]=a.gear.flatMap(([z,w,y])=>[box(-125,125,0,3,z,z+43.6),box(-w,w,3,y,z+4,z+40)]);G.floor=box(-400,400,-400,600,-12,0);
+ for(const c of CASES){Air[c]=await loadAir(c,D.air[c]);log(`${c}: paths ${Air[c].paths.length} intake/exhaust ${Air[c].got} dell at ${Air[c].zd}`)}
+ gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+ const frame=t=>{gl.disable(gl.SCISSOR_TEST);gl.clearColor(.047,.063,.078,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);for(const s of SCENES)if(t>=s.a&&t<s.b){s.draw(t-s.a,s.b-s.a);const k=Math.min(clamp((t-s.a)/.35),clamp((s.b-t)/.35));if(k<1){cx.fillStyle=`rgba(12,16,20,${1-k})`;cx.fillRect(0,0,W,H)}}const e=gl.getError();if(e)throw Error('gl '+e)};
+ const still=new URLSearchParams(location.search).get('still');
+ if(still){for(const t of still.split(',')){frame(+t);await post(`still_${t}.png`,await new Promise(r=>out.toBlob(r)))}return log('DONE')}
+ const S=[];let desc,err;const enc=new VideoEncoder({output:(c,m)=>{if(m?.decoderConfig?.description)desc=new Uint8Array(m.decoderConfig.description);const d=new Uint8Array(c.byteLength);c.copyTo(d);S.push({d,key:c.type==='key',t:c.timestamp})},error:e=>err=e});
+ enc.configure({codec:'avc1.640028',width:W,height:H,bitrate:4.5e6,framerate:FPS,latencyMode:'realtime',hardwareAcceleration:'prefer-software',avc:{format:'avc'}});
+ const N=Math.round(SCENES.at(-1).b*FPS);for(let i=0;i<N;i++){frame(i/FPS);const f=new VideoFrame(out,{timestamp:Math.round(i*1e6/FPS),duration:Math.round(1e6/FPS)});enc.encode(f,{keyFrame:i%60===0});f.close();while(enc.encodeQueueSize>8)await new Promise(r=>setTimeout(r,2));if(err)throw err;if(i%300===0)log('frame '+i+'/'+N)}
+ await enc.flush();if(S.length!==N)log(`WARNING ${S.length} of ${N} frames encoded`);for(let i=1;i<S.length;i++)if(S[i].t<=S[i-1].t)throw Error('frames out of order');
+ const b=mp4(S,desc);await post('airflow.mp4',b);
+ // play it back in the browser to prove that the file decodes
+ const v=document.createElement('video');v.muted=true;v.src=URL.createObjectURL(b);await new Promise((r,j)=>{v.onloadeddata=r;v.onerror=()=>j(Error('playback '+v.error?.message))});log(`plays: ${v.videoWidth}x${v.videoHeight}, ${v.duration.toFixed(2)} s, ${(b.size/1e6).toFixed(1)} MB`);
+ for(const t of[v.duration*.3,v.duration*.8]){await new Promise(r=>{v.requestVideoFrameCallback(r);v.currentTime=t});cx.drawImage(v,0,0);await post(`played_${t.toFixed(0)}.png`,await new Promise(r=>out.toBlob(r)))}
+ log('DONE')})().catch(e=>log('ERR '+e.stack+'\nDONE'));
+</script>
